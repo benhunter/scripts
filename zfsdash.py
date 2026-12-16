@@ -196,12 +196,83 @@ INDEX_HTML = """<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
   <title>ZFS zpool status</title>
+  <script>
+    (() => {
+      let saved = null;
+      try {
+        saved = localStorage.getItem("zfsdash-theme");
+      } catch (_) {}
+      const validSavedTheme = saved === "dark" || saved === "light";
+      if (saved && !validSavedTheme) {
+        try {
+          localStorage.removeItem("zfsdash-theme");
+        } catch (_) {}
+      }
+      const theme = validSavedTheme
+        ? saved
+        : (typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light");
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
   <style>
-    body { margin: 16px; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    :root {
+      color-scheme: light;
+      --bg: #ffffff;
+      --text: #111111;
+      --muted: #666666;
+      --border: #dddddd;
+      --widget-text: #444444;
+      --widget-muted: #777777;
+      --secondary-text: #555555;
+      --button-bg: #f6f6f6;
+      --button-text: #111111;
+      --select-bg: #ffffff;
+      --select-text: #111111;
+      --shadow: rgba(0, 0, 0, 0.04);
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #121212;
+      --text: #e7e7e7;
+      --muted: #a0a0a0;
+      --border: #3a3a3a;
+      --widget-text: #dddddd;
+      --widget-muted: #aaaaaa;
+      --secondary-text: #bbbbbb;
+      --button-bg: #2a2a2a;
+      --button-text: #f5f5f5;
+      --select-bg: #222222;
+      --select-text: #f5f5f5;
+      --shadow: rgba(0, 0, 0, 0.24);
+    }
+
+    body {
+      margin: 16px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
     .bar { display:flex; gap:12px; align-items:center; margin-bottom:12px; flex-wrap: wrap; }
-    button { padding: 6px 10px; cursor: pointer; }
-    .meta { color:#666; font-size: 0.9rem; }
+    button {
+      padding: 6px 10px;
+      cursor: pointer;
+      background: var(--button-bg);
+      color: var(--button-text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    select {
+      background: var(--select-bg);
+      color: var(--select-text);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 2px 4px;
+    }
+    .meta { color: var(--muted); font-size: 0.9rem; }
 
     .widgets { display: grid; grid-template-columns: 1fr; gap: 12px; margin-bottom: 12px; }
     @media (min-width: 900px) {
@@ -209,23 +280,23 @@ INDEX_HTML = """<!doctype html>
     }
 
     .widget {
-      border: 1px solid #ddd;
+      border: 1px solid var(--border);
       border-radius: 12px;
       padding: 12px;
-      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+      box-shadow: 0 1px 2px var(--shadow);
     }
-    .widget-title { font-size: 0.95rem; color:#444; margin-bottom: 6px; display:flex; gap:10px; align-items: baseline; }
-    .widget-title .pool { color:#777; font-size: 0.9rem; }
+    .widget-title { font-size: 0.95rem; color: var(--widget-text); margin-bottom: 6px; display:flex; gap:10px; align-items: baseline; }
+    .widget-title .pool { color: var(--widget-muted); font-size: 0.9rem; }
     .widget-row { display:flex; gap: 16px; flex-wrap: wrap; align-items: baseline; }
     .big { font-size: 1.20rem; font-weight: 650; }
-    .kv { color:#555; }
+    .kv { color: var(--secondary-text); }
 
     .pill {
       display:inline-block; padding: 2px 8px; border-radius: 999px;
-      border: 1px solid #ddd; font-size: 0.85rem; color:#444;
+      border: 1px solid var(--border); font-size: 0.85rem; color: var(--widget-text);
     }
 
-    pre { padding: 12px; border: 1px solid #ddd; border-radius: 12px; overflow:auto; }
+    pre { padding: 12px; border: 1px solid var(--border); border-radius: 12px; overflow:auto; }
   </style>
 </head>
 <body>
@@ -242,6 +313,7 @@ INDEX_HTML = """<!doctype html>
         <option value="30">30s</option>
       </select>
     </label>
+    <button id="themeToggle" type="button"></button>
     <span class="meta" id="stamp"></span>
   </div>
 
@@ -276,6 +348,7 @@ INDEX_HTML = """<!doctype html>
 const out = document.getElementById("out");
 const stamp = document.getElementById("stamp");
 const intervalSel = document.getElementById("interval");
+const themeToggle = document.getElementById("themeToggle");
 
 const resilverPool = document.getElementById("resilverPool");
 const resilverHeadline = document.getElementById("resilverHeadline");
@@ -286,6 +359,53 @@ const scrubHeadline = document.getElementById("scrubHeadline");
 const scrubDetail = document.getElementById("scrubDetail");
 
 let timer = null;
+
+function getSavedTheme() {
+  try {
+    return localStorage.getItem("zfsdash-theme");
+  } catch (_) {
+    return null;
+  }
+}
+
+function setSavedTheme(theme) {
+  try {
+    localStorage.setItem("zfsdash-theme", theme);
+  } catch (_) {}
+}
+
+const savedTheme = getSavedTheme();
+let manualTheme = savedTheme === "dark" || savedTheme === "light";
+
+function updateThemeButton() {
+  const isDark = document.documentElement.dataset.theme === "dark";
+  themeToggle.textContent = isDark ? "Light mode" : "Dark mode";
+  const label = isDark ? "Switch to light mode" : "Switch to dark mode";
+  themeToggle.setAttribute("aria-label", label);
+  themeToggle.title = label;
+}
+
+themeToggle.addEventListener("click", () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  setSavedTheme(theme);
+  manualTheme = true;
+  updateThemeButton();
+});
+if (typeof matchMedia === "function") {
+  const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+  const applySystemTheme = (event) => {
+    if (manualTheme) return;
+    document.documentElement.dataset.theme = event.matches ? "dark" : "light";
+    updateThemeButton();
+  };
+  if (typeof systemTheme.addEventListener === "function") {
+    systemTheme.addEventListener("change", applySystemTheme);
+  } else if (typeof systemTheme.addListener === "function") {
+    systemTheme.addListener(applySystemTheme);
+  }
+}
+updateThemeButton();
 
 function setPool(el, poolName) {
   el.textContent = poolName ? `pool: ${poolName}` : "";
