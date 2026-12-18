@@ -46,7 +46,119 @@ scripts that delete files or modify system configuration.
 - `⚠️` [`rm-recursive-postgres-data.sh`](rm-recursive-postgres-data.sh) - Recursively deletes every `postgres-data` directory below the current directory.
 - `🔐` [`storage_diagnose.sh`](storage_diagnose.sh) - Collects disk, partition, LVM, inode, large-file, ZFS, and snapshot diagnostics into a log in `/tmp`.
 - `⚠️` `🔐` [`update-apt.sh`](update-apt.sh) - Updates, upgrades, cleans, and removes unused packages on apt-based systems.
-- [`zfsdash.py`](zfsdash.py) - Serves a small web dashboard for ZFS pool status, scrub progress, and resilver progress.
+- [`zfsdash.py`](zfsdash.py) - Standalone, read-only TrueNAS SCALE/ZFS storage observability dashboard with live performance, health, snapshots, and historical metrics. See [usage below](#zfsdash).
+
+### ZFSDash
+
+ZFSDash v2 provides a self-contained browser dashboard for Linux-based
+TrueNAS SCALE systems without third-party Python packages or external frontend
+assets. It does not create or delete snapshots, change pool configuration,
+or start scrubs/resilvers.
+
+**Monitoring features**
+
+- Per-pool and vdev read/write throughput, IOPS, and request sizes.
+- Dataset/ZVOL I/O and physical-disk throughput, latency, queue depth, and
+  approximate utilization (distinct measurement layers).
+- Pool health, capacity, fragmentation, per-pool scrub/resilver progress,
+  ZFS errors, and SMART/temperature information where available.
+- Snapshot inventory, per-dataset space consumption, protection coverage,
+  configured periodic tasks, retention, predicted next execution, live
+  countdowns, and an upcoming snapshot timeline.
+- ARC, CPU, memory, Linux pressure stall information (PSI), and network
+  throughput; optional advanced diagnostic reports.
+- Independent background sampling, bounded recent-history graphs, collector
+  freshness/error indicators, event summaries, light/dark mode, optional
+  SQLite history and Prometheus exposition.
+
+**Requirements and startup**
+
+Python 3.10+ and access to the host's existing ZFS and Linux statistics.
+Optional TOML configuration requires Python 3.11+. TrueNAS task details
+require `midclt`; SMART requires `smartctl` and suitable read permissions.
+Unavailable or restricted collectors are reported rather than requiring
+additional packages to be installed in the TrueNAS base OS.
+
+Run from a persistent location on the TrueNAS host:
+
+```sh
+python3 zfsdash.py --check
+python3 zfsdash.py
+```
+
+By default, the dashboard serves HTTP on `127.0.0.1:8787`. From a workstation,
+forward the port over SSH (replace the example user and host):
+
+```sh
+ssh -L 8787:127.0.0.1:8787 user@truenas-host
+```
+
+Open [http://localhost:8787](http://localhost:8787). To test alongside an
+existing instance, specify another port using `--port 8788` and adjust the
+tunnel accordingly. The v2 default is loopback rather than the previous
+all-interface bind. Use `--host <management-interface-IP>` only behind
+appropriate access controls or an authenticated HTTPS reverse proxy. The
+application does not provide built-in authentication or TLS; do not expose
+it directly to the internet. Use least-privilege read access, not a publicly
+accessible privileged web server.
+
+**Optional configuration**
+
+Create a local `zfsdash.toml` file (example; omitted keys use defaults):
+
+```toml
+host = "127.0.0.1"
+port = 8787
+fast_interval = 1
+health_interval = 5
+inventory_interval = 60
+smart_interval = 180
+advanced_interval = 60
+history_seconds = 3600
+history_max_points = 100000
+capacity_warn = 80
+capacity_critical = 90
+snapshot_grace_minutes = 15
+smart = true
+advanced = true
+prometheus = false
+history_db = ""
+```
+
+```sh
+python3 zfsdash.py --config zfsdash.toml
+```
+
+An empty `history_db` keeps history in RAM. To enable persistence, set it to
+an SQLite file in an existing persistent, access-controlled dataset directory.
+History is bounded by age and row/point counts, so large inventories may
+retain less than the configured duration. Enable `prometheus = true` to
+expose the read-only `/metrics` endpoint to an authorized scraper.
+
+**Read-only API**
+
+| Endpoint | Purpose |
+| --- | --- |
+| `/api/status` | Pool status, scans and raw ZFS status |
+| `/api/metrics` | Latest collected metrics |
+| `/api/health` | Collector health and freshness |
+| `/api/inventory` | Pool, dataset and disk inventory |
+| `/api/history` | Recent metric samples (e.g. `?group=pool&id=pool_0&seconds=300`) |
+| `/api/snapshots` | Searchable, paginated snapshot inventory |
+| `/api/snapshot-tasks` | Snapshot schedule and coverage |
+| `/api/snapshot-timeline` | Upcoming predicted executions |
+| `/api/events` | Recent events and warnings |
+| `/metrics` | Optional Prometheus text exposition |
+
+**Limitations:** Snapshot countdowns predict eligible execution using host
+timezone and cron/window rules; they are not guarantees of snapshot creation.
+Unusual schedules and DST behavior must be checked against the installed
+TrueNAS scheduler. Advanced workload attribution, normalized histograms,
+alert notifications, capacity forecasting and tiered historical aggregation
+are incomplete. Parser, scheduler and HTTP fixture tests passed for the v2
+release; live TrueNAS integration, permissions, and collected values still
+require verification on the target host.
+
 
 ## Docker, Cloud, and Deployment
 
